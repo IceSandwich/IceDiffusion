@@ -1,0 +1,3 @@
+[submodule "Thirdparty/IcePremake"]
+	path = Thirdparty/IcePremake
+	url = https://github.com/IceSandwich/IcePremake.git
