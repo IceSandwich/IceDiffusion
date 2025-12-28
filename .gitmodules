@@ -1,6 +1,9 @@
-[submodule "thirdparty/spdlog"]
-	path = thirdparty/spdlog
+[submodule "icediffusion/thirdparty/spdlog"]
+	path = icediffusion/thirdparty/spdlog
 	url = https://github.com/gabime/spdlog.git
-[submodule "thirdparty/json"]
-	path = thirdparty/json
-	url = https://gitclone.com/github.com/nlohmann/json.git
+[submodule "icediffusion/thirdparty/json"]
+	path = icediffusion/thirdparty/json
+	url = https://github.com/nlohmann/json.git
+[submodule "icediffusion/thirdparty/ggml"]
+	path = icediffusion/thirdparty/ggml
+	url = https://github.com/ggml-org/ggml.git
