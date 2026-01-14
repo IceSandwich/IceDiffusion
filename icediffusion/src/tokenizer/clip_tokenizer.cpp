@@ -315,9 +315,9 @@ namespace IceDiffusion::Tokenizer {
     }
 
 
-    std::vector<std::vector<WordIdWeightedPair>> CLIPTokenizerForSD::Encode(const std::vector<TokenWeightPair> tokens, uint32_t max_token, IWordIdProvider* embeddingProvider, std::vector<uint32_t>* reportLen) {
-        std::vector<std::vector<WordIdWeightedPair>> ret;
-        std::vector<WordIdWeightedPair> row;
+    std::vector<std::vector<Utils::WordIdWeightedPair>> CLIPTokenizerForSD::Encode(const std::vector<TokenWeightPair> tokens, uint32_t max_token, IWordIdProvider* embeddingProvider, std::vector<uint32_t>* reportLen) {
+        std::vector<std::vector<Utils::WordIdWeightedPair>> ret;
+        std::vector<Utils::WordIdWeightedPair> row;
         std::vector<int> encoded;
         std::vector<std::string> splited;
         row.reserve(max_token);
@@ -368,7 +368,9 @@ namespace IceDiffusion::Tokenizer {
         }
 
         if (row.size() > 0) {
-            reportLen->push_back(row.size() + m_consumeTokens);
+            if (reportLen) {
+                reportLen->push_back(row.size() + m_consumeTokens);
+            }
             packRow(row, max_token);
             ret.push_back(row);
         }
@@ -376,7 +378,7 @@ namespace IceDiffusion::Tokenizer {
         return ret;
     }
 
-    void CLIPTokenizerForSD::packRow(std::vector<WordIdWeightedPair>& row, uint32_t max_token) {
+    void CLIPTokenizerForSD::packRow(std::vector<Utils::WordIdWeightedPair>& row, uint32_t max_token) {
         uint32_t maxSeats = max_token - m_consumeTokens; // 75
 
         if (row.size() >= maxSeats) {

@@ -52,15 +52,16 @@ namespace IceDiffusion::FileSystem {
         auto jsonView = m_reader->View(sizeof(uint64_t), headerLen);
         if (!jsonView) return false;
 
-        //{
-        //    std::ofstream ofile{"export.json", std::ios_base::binary};
-        //    ofile.write(jsonView->GetRawPointer(),headerLen);
-        //}
+        if constexpr (constexpr bool exportToFile = false; exportToFile) {
+            std::ofstream ofile{"export.json", std::ios_base::binary};
+            ofile.write(jsonView->GetRawPointer(),headerLen);
+        }
 
         nlohmann::json j = nlohmann::json::parse(jsonView->GetRawPointer(), jsonView->GetRawPointer() + headerLen);
 
         // 3. data blob ÆðÊ¼
         m_data_blob_offset = sizeof(uint64_t) + headerLen;
+        m_total_size = 0;
 
         // 4. ½âÎö
         for (auto& [key, val] : j.items()) {
@@ -79,6 +80,7 @@ namespace IceDiffusion::FileSystem {
             std::size_t end = offsets[1].get<std::size_t>();
 
             info.data_size = end - info.data_offset;
+            m_total_size += info.data_size;
 
             m_tensors.emplace(key, std::move(info));
         }
@@ -105,5 +107,12 @@ namespace IceDiffusion::FileSystem {
         return TensorDType::UNKNOWN;
     }
 
+    bool IceDiffusion::FileSystem::SafeTensorsReader::GetTensorInfo(const std::string key, TensorInfo* output) const
+    {
+        auto found = m_tensors.find(key);
+        if (found == m_tensors.end()) return false;
+        *output = found->second;
+        return true;
+    }
 
 }

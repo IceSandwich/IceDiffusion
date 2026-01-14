@@ -17,7 +17,7 @@ namespace IceDiffusion {
 		
 		class PromptParser {
 		public:
-			PromptParserResult Parse(std::string prompt) const;
+			static PromptParserResult Parse(std::string prompt);
 		private:
 			static std::vector<std::string> parseParentheses(const std::string& str);
 			static std::vector<TokenWeightPair> tokenWeights(const std::string& str, const float current_weight = 1.0); // 需要先自行escape和unescape再传入

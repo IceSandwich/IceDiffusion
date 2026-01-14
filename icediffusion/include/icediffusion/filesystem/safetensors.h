@@ -28,6 +28,10 @@ namespace IceDiffusion {
             void Close();
             const std::unordered_map<std::string, std::string>& GetMeta() const;
             std::unique_ptr<IFileView> ViewTensor(const TensorInfo& tensor);
+
+            bool GetTensorInfo(const std::string key, TensorInfo* output) const;
+            std::size_t GetTotalSize() const { return m_total_size; }
+
         private:
             bool parseMetadata();
             static std::size_t getDTypeSize(TensorDType t);
@@ -38,6 +42,7 @@ namespace IceDiffusion {
             std::unordered_map<std::string, TensorInfo> m_tensors;
             std::unordered_map<std::string, std::string> m_metadata;
             std::size_t m_data_blob_offset = 0;
+            std::size_t m_total_size = 0;
         };
 
 	}

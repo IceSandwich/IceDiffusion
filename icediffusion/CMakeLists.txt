@@ -1,17 +1,29 @@
 project(IceDiffusionCore LANGUAGES CXX)
 
-add_library(IceDiffusionCore STATIC)
-
-target_sources(IceDiffusionCore PRIVATE
+add_library(IceDiffusionCore STATIC
     "src/filesystem/filereader.cpp" 
     "src/filesystem/safetensors.cpp"
     "src/tokenizer/prompt_parser.cpp"
     "src/utils/string.cpp"
-    "src/tokenizer/clip_tokenizer.cpp")
+    "src/tokenizer/clip_tokenizer.cpp"
+    "include/icediffusion/icediffusion.h"
+    "src/icediffusion.cpp"
+    #"include/icediffusion/engine/context.h"
+    #"src/engine/context.cpp"
+    #"include/icediffusion/engine/layer.h"
+    #"src/engine/layer.cpp"
+    #"src/engine/module.cpp" 
+    #"src/engine/module.h" 
+    "include/icediffusion/utils/orderedmap.hpp"
+    "src/nn/module.hpp"
+    "src/textmodel/clipmodel.hpp"
+    "src/nn/functions.hpp"
+ "include/icediffusion/utils/system.h" "src/utils/system.cpp" "src/utils/tensors.hpp")
 
 target_include_directories(IceDiffusionCore PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_LIST_DIR}/include
 )
+
 
 # ------------------ spdlog -----------------------
 target_include_directories(IceDiffusionCore PRIVATE
@@ -32,14 +44,22 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ggml")
 endif()
 add_subdirectory("thirdparty/ggml")
 set(GGML_CUDA ON CACHE BOOL "Enable CUDA support in ggml")
-target_link_libraries(IceDiffusionCore PRIVATE 
+#set(GGML_STATIC ON CACHE BOOL "Compile ggml to static library")
+target_link_libraries(IceDiffusionCore PRIVATE
     ggml
+    ggml-cpu
+    ggml-cuda
+)
+target_include_directories(IceDiffusionCore PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ggml/src
 )
 
-
-set_target_properties(IceDiffusionCore PROPERTIES
-    CUDA_SEPARABLE_COMPILATION ON
+# ------------------  cuda  -----------------------
+find_package(CUDAToolkit REQUIRED)
+target_link_libraries(IceDiffusionCore PRIVATE
+    CUDA::cudart
 )
+
 
 target_compile_definitions(IceDiffusionCore PRIVATE ICEDIFFUSION_EXPORTS)
 
@@ -51,3 +71,5 @@ target_compile_definitions(IceDiffusionCore PRIVATE ICEDIFFUSION_EXPORTS)
 if (MSVC)
     target_compile_options(IceDiffusionCore PRIVATE /bigobj)
 endif()
+
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ggml/examples/simple)

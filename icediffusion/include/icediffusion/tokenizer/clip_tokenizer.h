@@ -5,13 +5,12 @@
 #include <unordered_map>
 #include <map>
 #include <set>
+#include <icediffusion/utils/weighted_pair.hpp>
 
 namespace IceDiffusion {
 	namespace Tokenizer {
-		typedef std::pair<int, float> WordIdWeightedPair;
-
 		struct IWordIdProvider {
-			virtual std::vector<WordIdWeightedPair> Fetch(const std::string name) = 0;
+			virtual std::vector<Utils::WordIdWeightedPair> Fetch(const std::string name) = 0;
 		};
 
 		class CLIPTokenizer {
@@ -53,10 +52,10 @@ namespace IceDiffusion {
 		class CLIPTokenizerForSD {
 		public:
 			CLIPTokenizerForSD(const std::string& path);
-			std::vector<std::vector<WordIdWeightedPair>> Encode(const std::vector<TokenWeightPair> tokens, uint32_t max_token = 77, IWordIdProvider* embeddingProvider = nullptr, std::vector<uint32_t>* reportLen = nullptr);
+			std::vector<std::vector<Utils::WordIdWeightedPair>> Encode(const std::vector<TokenWeightPair> tokens, uint32_t max_token = 77, IWordIdProvider* embeddingProvider = nullptr, std::vector<uint32_t>* reportLen = nullptr);
 		private:
 			std::vector<std::string> tokenSplit(const std::string& text);
-			void packRow(std::vector<WordIdWeightedPair>& row, uint32_t max_token);
+			void packRow(std::vector<Utils::WordIdWeightedPair>& row, uint32_t max_token);
 		private:
 			CLIPTokenizer m_tokenizer;
 			uint32_t m_consumeTokens;

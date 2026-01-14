@@ -3,9 +3,11 @@
 #include <memory>
 #include <map>
 #include <vector>
+#include <unordered_map>
+#include "context.h"
 
 namespace IceDiffusion {
-	namespace Layers {
+	namespace Engine {
 		class Tensor {
 		public:
 			enum DType {
@@ -14,25 +16,29 @@ namespace IceDiffusion {
 				BF16
 			};
 
-			Tensor() = default;
+			~Tensor();
+
+			static std::shared_ptr<Tensor> Create2D(Context* ctx, int64_t rows, int64_t cols);
 
 			std::vector<int> GetShape() const;
 			DType GetDType() const;
 
-			template<typename T>
-			T* GetData();  // Õ∆¿Ì”√
+		private:
+			Tensor() = default;
+			void* m_tensor = nullptr;
 		};
 
 		class Module {
 		public:
 			Module(const std::string name);
+			void GetAllParameters(std::unordered_map<std::string, Tensor*>& output, std::string prefix = "");
 		protected:
 			void registerModule(const std::string name, std::shared_ptr<Module> module);
 			void registerParameter(const std::string name, std::shared_ptr<Tensor> tensor);
 		private:
 			const std::string m_name;
-			std::map<std::string, std::shared_ptr<Module>> m_childrens;
-			std::map<std::string, std::shared_ptr<Tensor>> m_parameters;
+			std::unordered_map<std::string, std::shared_ptr<Module>> m_childrens;
+			std::unordered_map<std::string, std::shared_ptr<Tensor>> m_parameters;
 		};
 
 		class Linear {
