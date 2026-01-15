@@ -1,3 +1,5 @@
 /.vs
 /out
 /exp
+/venv
+**/__pycache__

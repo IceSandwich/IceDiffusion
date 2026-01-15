@@ -4,3 +4,7 @@
 [submodule "icediffusion/thirdparty/json"]
 	path = icediffusion/thirdparty/json
 	url = https://github.com/nlohmann/json.git
+[submodule "icediffusion/thirdparty/ggml"]
+	path = icediffusion/thirdparty/ggml
+	url = git@github.com:IceSandwich/GGMLTK-ggml.git
+	branch = icediffusion
