@@ -115,4 +115,13 @@ namespace IceDiffusion::FileSystem {
         return true;
     }
 
+    std::vector<std::string> IceDiffusion::FileSystem::SafeTensorsReader::GetKeys() {
+        std::vector<std::string> ret;
+        ret.reserve(m_tensors.size());
+        for (auto& [k, v] : m_tensors) {
+            ret.push_back(k);
+        }
+        return ret;
+    }
+
 }

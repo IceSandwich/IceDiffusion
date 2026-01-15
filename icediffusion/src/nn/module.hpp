@@ -46,19 +46,19 @@ namespace IceDiffusion {
 		};
 
 		struct Linear : public Module {
-			Linear(Context* ctx, int64_t in_features, int64_t out_features, ggml_type type, bool bias = true) : Module{ ctx } {
-				m_params["weight"] = ggml_new_tensor_2d(m_context->ctx, type, in_features, out_features);
+			Linear(Context* ctx, int64_t in_features, int64_t out_features, bool bias = true) : Module{ ctx } {
+				m_params["weight"] = ggml_new_tensor_2d(m_context->GetRawContext(), m_context->GetPreferDType(), in_features, out_features);
 				if (bias) {
-					m_params["bias"] = ggml_new_tensor_1d(m_context->ctx, type, out_features);
+					m_params["bias"] = ggml_new_tensor_1d(m_context->GetRawContext(), m_context->GetPreferDType(), out_features);
 				}
 			}
 
 			ggml_tensor* Forward(ggml_tensor* x) {
 				ggml_tensor* w = m_params["weight"];
-				x = ggml_mul_mat(m_context->ctx, w, x);
+				x = ggml_mul_mat(m_context->GetRawContext(), w, x);
 
 				if (auto& bias = m_params.find("bias"); bias != m_params.end()) {
-					x = ggml_add(m_context->ctx, x, bias->second);
+					x = ggml_add(m_context->GetRawContext(), x, bias->second);
 				}
 
 				return x;
@@ -67,17 +67,17 @@ namespace IceDiffusion {
 
 		class MultiheadAttention : public NN::Module {
 		public:
-			MultiheadAttention(Context* ctx, int64_t embed_dim, int64_t n_head, ggml_type type, bool qkv_proj_bias = true, bool out_proj_bias = true, bool proj_in = false) : NN::Module{ ctx }, embed_dim(embed_dim), n_head(n_head), proj_in(proj_in) {
+			MultiheadAttention(Context* ctx, int64_t embed_dim, int64_t n_head, bool qkv_proj_bias = true, bool out_proj_bias = true, bool proj_in = false) : NN::Module{ ctx }, embed_dim(embed_dim), n_head(n_head), proj_in(proj_in) {
 				// 创建模块
 				if (proj_in) {
-					m_modules["in_proj"] = new Linear(m_context, embed_dim, embed_dim * 3, type, qkv_proj_bias);
+					m_modules["in_proj"] = new Linear(m_context, embed_dim, embed_dim * 3, qkv_proj_bias);
 				}
 				else {
-					m_modules["q_proj"] = new Linear(m_context, embed_dim, embed_dim, type, qkv_proj_bias);
-					m_modules["k_proj"] = new Linear(m_context, embed_dim, embed_dim, type, qkv_proj_bias);
-					m_modules["v_proj"] = new Linear(m_context, embed_dim, embed_dim, type, qkv_proj_bias);
+					m_modules["q_proj"] = new Linear(m_context, embed_dim, embed_dim, qkv_proj_bias);
+					m_modules["k_proj"] = new Linear(m_context, embed_dim, embed_dim, qkv_proj_bias);
+					m_modules["v_proj"] = new Linear(m_context, embed_dim, embed_dim, qkv_proj_bias);
 				}
-				m_modules["out_proj"] = new Linear(m_context, embed_dim, embed_dim, type, out_proj_bias);
+				m_modules["out_proj"] = new Linear(m_context, embed_dim, embed_dim, out_proj_bias);
 			}
 
 			// x: [N, n_token, embed_dim]
@@ -120,13 +120,14 @@ namespace IceDiffusion {
             // qkv: [N, L, 3*C]
             // return: ([N, L, C], [N, L, C], [N, L, C])
             std::vector<struct ggml_tensor*> split_qkv(struct ggml_tensor* qkv) {
-                qkv = ggml_reshape_4d(m_context->ctx, qkv, qkv->ne[0] / 3, 3, qkv->ne[1], qkv->ne[2]);  // [N, L, 3, C]
-                qkv = ggml_cont(m_context->ctx, ggml_permute(m_context->ctx, qkv, 0, 3, 1, 2));                    // [3, N, L, C]
+                ggml_context* ctx = m_context->GetRawContext();
+                qkv = ggml_reshape_4d(ctx, qkv, qkv->ne[0] / 3, 3, qkv->ne[1], qkv->ne[2]);  // [N, L, 3, C]
+                qkv = ggml_cont(ctx, ggml_permute(ctx, qkv, 0, 3, 1, 2));                    // [3, N, L, C]
 
                 int64_t offset = qkv->nb[2] * qkv->ne[2];
-                auto q = ggml_view_3d(m_context->ctx, qkv, qkv->ne[0], qkv->ne[1], qkv->ne[2], qkv->nb[1], qkv->nb[2], offset * 0);  // [N, L, C]
-                auto k = ggml_view_3d(m_context->ctx, qkv, qkv->ne[0], qkv->ne[1], qkv->ne[2], qkv->nb[1], qkv->nb[2], offset * 1);  // [N, L, C]
-                auto v = ggml_view_3d(m_context->ctx, qkv, qkv->ne[0], qkv->ne[1], qkv->ne[2], qkv->nb[1], qkv->nb[2], offset * 2);  // [N, L, C]
+                auto q = ggml_view_3d(ctx, qkv, qkv->ne[0], qkv->ne[1], qkv->ne[2], qkv->nb[1], qkv->nb[2], offset * 0);  // [N, L, C]
+                auto k = ggml_view_3d(ctx, qkv, qkv->ne[0], qkv->ne[1], qkv->ne[2], qkv->nb[1], qkv->nb[2], offset * 1);  // [N, L, C]
+                auto v = ggml_view_3d(ctx, qkv, qkv->ne[0], qkv->ne[1], qkv->ne[2], qkv->nb[1], qkv->nb[2], offset * 2);  // [N, L, C]
                 return { q, k, v };
             }
 
@@ -142,7 +143,7 @@ namespace IceDiffusion {
                 int64_t N;
                 int64_t d_head;
                 int64_t n_kv_head;
-                ggml_context* ctx = m_context->ctx;
+                ggml_context* ctx = m_context->GetRawContext();
                 if (!skip_reshape) {
                     L_q = q->ne[1];
                     L_k = k->ne[1];
@@ -199,8 +200,8 @@ namespace IceDiffusion {
                     }
                     else {
                         if (kv_pad > 0) {
-                            mask_in = Zeros(m_context, GGML_TYPE_F16, L_k, L_q, 1, 1);
-                            auto pad_tensor = Full(m_context, GGML_TYPE_F16, -INFINITY, kv_pad, L_q, 1, 1);
+                            mask_in = m_context->CreateConstTensor(0.0f, L_k, L_q, 1, 1);
+                            auto pad_tensor = m_context->CreateConstTensor(-INFINITY, kv_pad, L_q, 1, 1);
                             mask_in = ggml_concat(ctx, mask_in, pad_tensor, 0);
                         }
                     }
@@ -242,7 +243,7 @@ namespace IceDiffusion {
 
                     if (can_use_flash_attn) {
                         kqv = build_kqv(q, k, v, mask);
-                        if (!ggml_backend_supports_op(m_context->backend, kqv)) {
+                        if (!ggml_backend_supports_op(m_context->GetRawBackend(), kqv)) {
                             kqv = nullptr;
                         }
                         else {
@@ -289,18 +290,18 @@ namespace IceDiffusion {
 
 		class LayerNorm : public NN::Module {
 		public:
-			LayerNorm(Context* ctx, int64_t normalized_shape, ggml_type type, float eps = 1e-05f, bool bias = true) : NN::Module{ ctx }, eps(eps) {
+			LayerNorm(Context* ctx, int64_t normalized_shape, float eps = 1e-05f, bool bias = true) : NN::Module{ ctx }, eps(eps) {
 				// 初始化参数
-				m_params["weight"] = ggml_new_tensor_1d(m_context->ctx, type, normalized_shape);
+				m_params["weight"] = ggml_new_tensor_1d(m_context->GetRawContext(), m_context->GetPreferDType(), normalized_shape);
 				if (bias) {
-					m_params["bias"] = ggml_new_tensor_1d(m_context->ctx, type, normalized_shape);
+					m_params["bias"] = ggml_new_tensor_1d(m_context->GetRawContext(), m_context->GetPreferDType(), normalized_shape);
 				}
 			}
 
 			struct ggml_tensor* Forward(struct ggml_tensor* x) {
 				struct ggml_tensor* w = m_params["weight"];
 				auto b = m_params.find("bias");
-                ggml_context* ctx = m_context->ctx;
+                ggml_context* ctx = m_context->GetRawContext();
 
 				// 执行LayerNorm操作
 				x = ggml_norm(ctx, x, eps);

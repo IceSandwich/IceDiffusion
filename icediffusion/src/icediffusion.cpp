@@ -222,27 +222,41 @@ float halfToFullFloat(uint16_t h) {
 }
 
 void coremain() {
-	Backend backend;
-	GraphCtx ctx;
-	IceDiffusion::NN::Context context;
-	context.backend = backend.backend;
-	context.ctx = ctx.ctx;
+	IceDiffusion::NN::Context context(GGML_TYPE_F32);
 
-	IceDiffusion::Tokenizer::CLIPTokenizerForSD tokenizer("F:\\Projects\\IceSandwich\\IceDiffusion\\assets\\sd1_tokenizer");
 	IceDiffusion::Tokenizer::PromptParserResult parseResult = IceDiffusion::Tokenizer::PromptParser::Parse("A cute little cat walking in the street.");
-	auto encodedPrompt = tokenizer.Encode(parseResult.prompts);
-	auto separateEncoded = IceDiffusion::Utils::SeparateWordIdWeightedPair(encodedPrompt);
-
-	IceDiffusion::TextModel::CLIPTextModel textModel(&context, GGML_TYPE_F16);
-	IceDiffusion::TextModel::CLIPTextModel::Graph textModelGraph = textModel.BuildGraph();
-
-	std::vector<std::pair<std::string, ggml_tensor*>> tensors;
-	textModel.NamedParameters(tensors, "cond_stage_model.");
-
+	IceDiffusion::Tokenizer::CLIPTokenizerForSD tokenizer("F:\\Projects\\IceSandwich\\IceDiffusion\\assets\\sd1_tokenizer");
+	IceDiffusion::TextModel::CLIPTextModel textModel(&context);
 	IceDiffusion::FileSystem::SafeTensorsReader safetensors;
 	if (!safetensors.Open("D:\\Projects\\Github\\stable-diffusion-webui-forge\\models\\Stable-diffusion\\DragonfruitDogLoraMerge06_v1.safetensors")) {
 		throw std::exception("failed to open tensor");
 	}
+
+	auto encodedPrompt = tokenizer.Encode(parseResult.prompts);
+	auto separateEncoded = IceDiffusion::Utils::SeparateWordIdWeightedPair(encodedPrompt);
+
+	std::size_t len = std::get<0>(separateEncoded).size();
+	ggml_tensor* input_ids = context.CreateI32Tensor1d(len);
+	ggml_tensor* input_weights = context.CreateTensor1d(len);
+	ggml_tensor* result = textModel.Forward(input_ids);
+	ggml_cgraph* graph = context.BuildGraph(result);
+	
+	ggml_gallocr_t allocr = ggml_gallocr_new(ggml_backend_get_default_buffer_type(context.GetRawBackend()));
+	ggml_gallocr_alloc_graph(allocr, graph);
+
+	context.InitConstTensorsInBackend();
+	std::vector<std::pair<std::string, ggml_tensor*>> tensors;
+	std::string prefix = "cond_stage_model.";
+	textModel.NamedParameters(tensors, prefix);
+	for (auto& [k, v] : tensors) {
+		ggml_set_name(v, k.substr(prefix.length()).c_str());
+	}
+
+	auto cost = context.Compute(graph);
+	spdlog::info("Time taken: {} ms", cost.count());
+	
+	printf("\n");
+#if 0
 	IceDiffusion::FileSystem::TensorInfo tensorInfo;
 	std::vector<uint16_t> tensorData;
 	//std::string key = "cond_stage_model.transformer.text_model.embeddings.position_embedding.weight";
@@ -330,5 +344,123 @@ void coremain() {
 	std::vector<float> out = IceDiffusion::Utils::CopyTensorFromBackend(&context, condOut);
 
 	printf("\n");
+#endif
 
 }
+
+#if 0
+ggml_backend_t backend = NULL;
+ggml_gallocr_t allocr = NULL;
+
+using namespace std::chrono;
+
+void init_backend() {
+#ifdef GGML_USE_CUDA
+	fprintf(stderr, "%s: using CUDA backend\n", __func__);
+	backend = ggml_backend_cuda_init(0); // init device 0
+	if (!backend) {
+		fprintf(stderr, "%s: ggml_backend_cuda_init() failed\n", __func__);
+	}
+#endif
+
+	if (!backend) {
+		backend = ggml_backend_cpu_init();
+	}
+}
+
+void init_mem_allocator() {
+	allocr = ggml_gallocr_new(ggml_backend_get_default_buffer_type(backend));
+}
+
+void predict() {
+	// Record initial VRAM state
+	size_t free_mem_start, total_mem;
+	ggml_backend_cuda_get_device_memory(0, &free_mem_start, &total_mem);
+
+	// create a context
+	struct ggml_init_params params = {
+		/*.mem_size   =*/ ggml_tensor_overhead() * GGML_DEFAULT_GRAPH_SIZE + ggml_graph_overhead(),
+		/*.mem_buffer =*/ NULL,
+		/*.no_alloc   =*/ true,
+	};
+	struct ggml_context* ctx = ggml_init(params);
+
+	const int N = 1024 * 1024 * 500; // 500M
+
+	ggml_type type = GGML_TYPE_BF16;
+
+	// 1. Define the tensor variables
+	struct ggml_tensor* a = ggml_new_tensor_1d(ctx, type, N); // 1000MB
+	struct ggml_tensor* b = ggml_new_tensor_1d(ctx, type, N); // 1000MB
+
+	// 2. Define the computation graph
+	struct ggml_tensor* result = ggml_add(ctx, a, b);
+
+	struct ggml_cgraph* gf = ggml_new_graph(ctx);
+	ggml_build_forward_expand(gf, result);
+
+	// 3. Allocate memory for the tensor variables, and assign the data
+	ggml_gallocr_alloc_graph(allocr, gf);
+
+	// Convert float data to ggml_fp16_t
+	std::vector<ggml_fp16_t> a_data(N);
+	std::vector<ggml_fp16_t> b_data(N);
+
+	for (size_t i = 0; i < N; ++i) {
+		a_data[i] = ggml_fp32_to_fp16(1.5f);
+		b_data[i] = ggml_fp32_to_fp16(2.5f);
+	}
+	size_t size = N * ggml_type_size(GGML_TYPE_F16);
+	printf("host mem usage: %lld MB\n", 2 * size / (1024 * 1024)); // one per array
+
+	ggml_backend_tensor_set(a, a_data.data(), 0, ggml_nbytes(a));
+	ggml_backend_tensor_set(b, b_data.data(), 0, ggml_nbytes(b));
+
+	// 4. Run the computation, and read the result
+	auto start = high_resolution_clock::now();
+	ggml_backend_graph_compute(backend, gf);
+	auto stop = high_resolution_clock::now();
+	std::cout << "Time taken: " << duration_cast<milliseconds>(stop - start).count() << " ms" << std::endl;
+
+	// Record final VRAM state
+	size_t free_mem_end;
+	ggml_backend_cuda_get_device_memory(0, &free_mem_end, &total_mem);
+
+	// Calculate peak VRAM usage
+	size_t peak_usage = free_mem_start - free_mem_end;
+	printf("Peak VRAM usage: %f MB\n", peak_usage / (1024.0 * 1024.0));
+
+	struct ggml_tensor* result_node = ggml_graph_node(gf, -1);  // get the last node in the graph
+
+	std::cout << "Output type: " << result_node->type << std::endl;
+
+	int n = ggml_nelements(result_node); // create an array to store the result data
+	std::vector<ggml_fp16_t> result_data(n);
+
+	// copy the data from the backend memory into the result array
+	ggml_backend_tensor_get(result_node, result_data.data(), 0, ggml_nbytes(result_node));
+
+	// print the data
+	for (int i = 0; i < 10; i++) {
+		std::cout << ggml_fp16_to_fp32(result_data[i]) << ", ";
+	}
+	std::cout << std::endl;
+
+	// free the resources
+	ggml_free(ctx);
+}
+
+void coremain() {
+
+	init_backend();
+	init_mem_allocator();
+
+	predict();
+
+	// free the resources
+	ggml_gallocr_free(allocr);
+	ggml_backend_free(backend);
+
+}
+
+#endif

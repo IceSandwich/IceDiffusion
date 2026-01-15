@@ -30,7 +30,8 @@ namespace IceDiffusion {
             std::unique_ptr<IFileView> ViewTensor(const TensorInfo& tensor);
 
             bool GetTensorInfo(const std::string key, TensorInfo* output) const;
-            std::size_t GetTotalSize() const { return m_total_size; }
+            std::size_t GetTotalSize() const { return m_total_size; };
+            std::vector<std::string> GetKeys();
 
         private:
             bool parseMetadata();
