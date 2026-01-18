@@ -226,35 +226,62 @@ void coremain() {
 
 	IceDiffusion::Tokenizer::PromptParserResult parseResult = IceDiffusion::Tokenizer::PromptParser::Parse("A cute little cat walking in the street.");
 	IceDiffusion::Tokenizer::CLIPTokenizerForSD tokenizer("F:\\Projects\\IceSandwich\\IceDiffusion\\assets\\sd1_tokenizer");
-	IceDiffusion::TextModel::CLIPTextModel textModel(&context);
 	IceDiffusion::FileSystem::SafeTensorsReader safetensors;
-	if (!safetensors.Open("D:\\Projects\\Github\\stable-diffusion-webui-forge\\models\\Stable-diffusion\\DragonfruitDogLoraMerge06_v1.safetensors")) {
+	//std::string modelFilename = "D:\\Projects\\Github\\stable-diffusion-webui-forge\\models\\Stable-diffusion\\DragonfruitDogLoraMerge06_v1.safetensors";
+	std::string modelFilename = "D:\\Projects\\Github\\stable-diffusion-webui-forge\\models\\Stable-diffusion\\bananaSplitzXL_vee8PointOh.safetensors";
+	if (!safetensors.Open(modelFilename)) {
 		throw std::exception("failed to open tensor");
 	}
+
+	IceDiffusion::TextModel::SD1xTextModel textModel(&context);
+	context.StoreContextState();
+
+	std::vector<std::pair<std::string, ggml_tensor*>> weight_tensors;
+	std::string prefix = "cond_stage_model.";
+	textModel.NamedParameters(weight_tensors, prefix);
+	//std::size_t weight_params_size = context.GetAllocSize(weight_tensors);
+	//context.AllocWeightBuffer(weight_params_size);
+	//for (const auto& [_, t]: weight_tensors) {
+	//	ggml_set_name(t, prefix.c_str() + prefix.length());
+	//}
 
 	auto encodedPrompt = tokenizer.Encode(parseResult.prompts);
 	auto separateEncoded = IceDiffusion::Utils::SeparateWordIdWeightedPair(encodedPrompt);
 
+	//context.RestoreContextState();
 	std::size_t len = std::get<0>(separateEncoded).size();
 	ggml_tensor* input_ids = context.CreateI32Tensor1d(len);
 	ggml_tensor* input_weights = context.CreateTensor1d(len);
 	ggml_tensor* result = textModel.Forward(input_ids);
+	//std::vector<ggml_tensor*> middle_tensors = context.GetTensorsAfterContextState();
+	//std::vector<ggml_tensor*> middle_tensors2;
+
+	//for (const auto&[k, v] : weight_tensors) {
+	//	ggml_set_name(v, "param");
+	//}
+	//context.ForeachTensors([&middle_tensors2](ggml_tensor* t) {
+	//	if (!std::strcmp(t->name, "param")) {
+	//		return;
+	//	}
+	//	middle_tensors2.push_back(t);
+	//});
+
+	//std::size_t middle_params_size = context.GetAllocSize(middle_tensors2);
+	//context.AllocOrReallocMiddleBuffer(middle_params_size);
+
 	ggml_cgraph* graph = context.BuildGraph(result);
+	//context.AssignWeightTensors(weight_tensors);
+	//context.AssignMiddleTensors(middle_tensors2);
 	
 	ggml_gallocr_t allocr = ggml_gallocr_new(ggml_backend_get_default_buffer_type(context.GetRawBackend()));
 	ggml_gallocr_alloc_graph(allocr, graph);
 
 	context.InitConstTensorsInBackend();
-	std::vector<std::pair<std::string, ggml_tensor*>> tensors;
-	std::string prefix = "cond_stage_model.";
-	textModel.NamedParameters(tensors, prefix);
-	for (auto& [k, v] : tensors) {
-		ggml_set_name(v, k.substr(prefix.length()).c_str());
-	}
 
 	auto cost = context.Compute(graph);
 	spdlog::info("Time taken: {} ms", cost.count());
 	
+	ggml_gallocr_free(allocr);
 	printf("\n");
 #if 0
 	IceDiffusion::FileSystem::TensorInfo tensorInfo;

@@ -20,6 +20,7 @@ namespace IceDiffusion {
 				m_params.clear();
 				m_modules.clear();
 			}
+
 			void NamedParameters(std::vector<std::pair<std::string, ggml_tensor*>>& output, const std::string prefix = "") {
                 for (auto& param : m_params) {
                     output.push_back(std::make_pair(prefix + param.first, param.second));
@@ -28,6 +29,12 @@ namespace IceDiffusion {
 					module.second->NamedParameters(output, prefix + module.first + ".");
 				}
 			}
+
+            virtual void CreateParamTensors() {
+                for (auto& module : m_modules) {
+                    module.second->CreateParamTensors();
+                }
+            }
 
             const std::unordered_map<std::string, ggml_tensor*>& GetHiddenTensors() const { return m_hiddens; }
 
@@ -45,13 +52,20 @@ namespace IceDiffusion {
             std::unordered_map<std::string, ggml_tensor*> m_hiddens;
 		};
 
-		struct Linear : public Module {
-			Linear(Context* ctx, int64_t in_features, int64_t out_features, bool bias = true) : Module{ ctx } {
-				m_params["weight"] = ggml_new_tensor_2d(m_context->GetRawContext(), m_context->GetPreferDType(), in_features, out_features);
-				if (bias) {
-					m_params["bias"] = ggml_new_tensor_1d(m_context->GetRawContext(), m_context->GetPreferDType(), out_features);
-				}
+		class Linear : public Module {
+        public:
+            Linear(Context* ctx, int64_t in_features, int64_t out_features, bool bias = true) : Module{ ctx }, in_features{ in_features }, out_features{ out_features }, bias{ bias } {
+
 			}
+
+            virtual void CreateParamTensors() override {
+                m_params["weight"] = ggml_new_tensor_2d(m_context->GetRawContext(), m_context->GetPreferDType(), in_features, out_features);
+                if (bias) {
+                    m_params["bias"] = ggml_new_tensor_1d(m_context->GetRawContext(), m_context->GetPreferDType(), out_features);
+                }
+
+                NN::Module::CreateParamTensors();
+            }
 
 			ggml_tensor* Forward(ggml_tensor* x) {
 				ggml_tensor* w = m_params["weight"];
@@ -63,6 +77,10 @@ namespace IceDiffusion {
 
 				return x;
 			}
+        protected:
+            int64_t in_features;
+            int64_t out_features;
+            bool bias;
 		};
 
 		class MultiheadAttention : public NN::Module {
@@ -290,13 +308,19 @@ namespace IceDiffusion {
 
 		class LayerNorm : public NN::Module {
 		public:
-			LayerNorm(Context* ctx, int64_t normalized_shape, float eps = 1e-05f, bool bias = true) : NN::Module{ ctx }, eps(eps) {
-				// 初始化参数
-				m_params["weight"] = ggml_new_tensor_1d(m_context->GetRawContext(), m_context->GetPreferDType(), normalized_shape);
-				if (bias) {
-					m_params["bias"] = ggml_new_tensor_1d(m_context->GetRawContext(), m_context->GetPreferDType(), normalized_shape);
-				}
+			LayerNorm(Context* ctx, int64_t normalized_shape, float eps = 1e-05f, bool bias = true) : NN::Module{ ctx }, eps(eps), normalized_shape(normalized_shape), bias(bias) {
+				
 			}
+
+            virtual void CreateParamTensors() override {
+                // 初始化参数
+                m_params["weight"] = ggml_new_tensor_1d(m_context->GetRawContext(), m_context->GetPreferDType(), normalized_shape);
+                if (bias) {
+                    m_params["bias"] = ggml_new_tensor_1d(m_context->GetRawContext(), m_context->GetPreferDType(), normalized_shape);
+                }
+
+                NN::Module::CreateParamTensors();
+            }
 
 			struct ggml_tensor* Forward(struct ggml_tensor* x) {
 				struct ggml_tensor* w = m_params["weight"];
@@ -314,6 +338,8 @@ namespace IceDiffusion {
 
 		protected:
 			float eps;
+            int64_t normalized_shape;
+            bool bias;
 		};
 
 

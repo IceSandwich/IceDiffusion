@@ -44,8 +44,8 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ggml")
 endif()
 set(GGML_CUDA ON CACHE BOOL "Enable CUDA support in ggml")
 set(GGML_STATIC ON CACHE BOOL "Compile ggml to static library")
-set(GGML_CUDA_CUTLASS ON CACHE BOOL "id-ggml: use CUTLASS")
-set(GGML_CUDA_OPTIFOR50 ON CACHE BOOL "id-ggml: optimize for 50 rtx card")
+set(GGML_CUDA_CUTLASS ON)
+set(GGML_CUDA_OPTIFOR50 ON)
 add_subdirectory("thirdparty/ggml")
 target_link_libraries(IceDiffusionCore PRIVATE
     ggml

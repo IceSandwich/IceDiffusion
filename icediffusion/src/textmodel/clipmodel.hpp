@@ -104,10 +104,16 @@ namespace IceDiffusion {
 
 		class CLIPEmbeddings : public NN::Module {
 		public:
-			CLIPEmbeddings(NN::Context* ctx, uint32_t embed_dim, uint32_t vocab_size = 49408, uint32_t num_positions = 77) : NN::Module{ ctx } {
+            CLIPEmbeddings(NN::Context* ctx, uint32_t embed_dim, uint32_t vocab_size = 49408, uint32_t num_positions = 77) : NN::Module{ ctx }, embed_dim{ embed_dim }, vocab_size{ vocab_size }, num_positions{ num_positions } {
+
+			}
+
+            virtual void CreateParamTensors() override {
 				m_params["token_embedding.weight"] = ggml_new_tensor_2d(m_context->GetRawContext(), m_context->GetPreferDType(), embed_dim, vocab_size);
 				m_params["position_embedding.weight"] = ggml_new_tensor_2d(m_context->GetRawContext(), m_context->GetPreferDType(), embed_dim, num_positions);
-			}
+
+                NN::Module::CreateParamTensors();
+            }
 
 			struct ggml_tensor* Forward(struct ggml_tensor* input_ids, struct ggml_tensor* custom_embed_weight = nullptr) {
 				// input_ids: [N, n_token]
@@ -124,107 +130,29 @@ namespace IceDiffusion {
 				ggml_tensor* x = ggml_add(ctx, token_embedding, position_embed_weight);  // [N, n_token, embed_dim]
 				return x;
 			}
+        protected:
+            uint32_t embed_dim;
+            uint32_t vocab_size;
+            uint32_t num_positions;
 		};
 
         class CLIPTextModel : public NN::Module {
         public:
-            enum CLIPVersion {
-                OPENAI_CLIP_VIT_L_14,   // SD 1.x and SDXL
-                OPEN_CLIP_VIT_H_14,     // SD 2.x
-                OPEN_CLIP_VIT_BIGG_14,  // SDXL
-            };
-
-            //class Graph {
-            //public:
-            //    Graph(NN::Context* ctx, ggml_cgraph* graph, ggml_tensor* input_ids, ggml_tensor* output) : m_ctx{ ctx }, m_graph{ graph }, m_input_ids{ input_ids }, m_output{ output } {
-            //        
-            //    }
-
-            //    ggml_tensor* Compute(std::vector<int>& input_ids, std::size_t offset = 0) {
-            //        ggml_backend_tensor_set(m_input_ids, input_ids.data() + offset, 0, 77 * sizeof(int));
-            //        ggml_status status = ggml_backend_graph_compute(m_ctx->backend, m_graph);
-            //        if (status != GGML_STATUS_SUCCESS) {
-            //            spdlog::error("failed to compute graph.");
-            //            return nullptr;
-            //        }
-            //        return m_output;
-            //    }
-            //private:
-            //    NN::Context* m_ctx;
-            //    ggml_cgraph* m_graph;
-            //    ggml_tensor* m_input_ids; 
-            //    ggml_tensor* m_output;
-            //};
-
-        public:
-            CLIPVersion version = OPENAI_CLIP_VIT_L_14;
-            // network hparams
-            int32_t vocab_size = 49408;
-            int32_t n_token = 77;  // max_position_embeddings
-            int32_t hidden_size = 768;
-            int32_t intermediate_size = 3072;
-            int32_t n_head = 12;
-            int32_t n_layer = 12;    // num_hidden_layers
-            int32_t projection_dim = 1280;  // only for OPEN_CLIP_VIT_BIGG_14
-            bool with_final_ln = true;
-
-            CLIPTextModel(NN::Context* ctx, CLIPVersion version = OPENAI_CLIP_VIT_L_14, bool with_final_ln = true, bool proj_in = false) : NN::Module{ ctx }, version(version), with_final_ln(with_final_ln) {
-                if (version == OPEN_CLIP_VIT_H_14) {
-                    hidden_size = 1024;
-                    intermediate_size = 4096;
-                    n_head = 16;
-                    n_layer = 24;
-                }
-                else if (version == OPEN_CLIP_VIT_BIGG_14) {  // CLIPTextModelWithProjection
-                    hidden_size = 1280;
-                    intermediate_size = 5120;
-                    n_head = 20;
-                    n_layer = 32;
-                }
-
+            CLIPTextModel(NN::Context* ctx, int32_t hidden_size, int32_t intermediate_size, int32_t n_head, int32_t n_layer, bool proj_in = false, int32_t vocab_size = 49408, int32_t n_token = 77) : NN::Module{ ctx } {
                 m_modules["transformer.text_model.embeddings"] = new CLIPEmbeddings(m_context, hidden_size, vocab_size, n_token);
                 m_modules["transformer.text_model.encoder"] = new CLIPEncoder(m_context, n_layer, hidden_size, n_head, intermediate_size, proj_in);
-                m_modules["transformer.text_model.final_layer_norm"] = new NN::LayerNorm(m_context, hidden_size);
-
-                m_params["text_projection"] = ggml_new_tensor_2d(m_context->GetRawContext(), m_context->GetPreferDType(), projection_dim, hidden_size);
             }
 
-            struct ggml_tensor* Forward(struct ggml_tensor* input_ids, struct ggml_tensor* tkn_embeddings = nullptr, size_t max_token_idx = 0, bool return_pooled = false, int clip_skip = -1) {
+            struct ggml_tensor* Forward(struct ggml_tensor* input_ids, struct ggml_tensor* tkn_embeddings = nullptr, int clip_skip = -1) {
                 // input_ids: [N, n_token]
                 auto embeddings = static_cast<CLIPEmbeddings*>(m_modules["transformer.text_model.embeddings"]);
                 auto encoder = static_cast<CLIPEncoder*>(m_modules["transformer.text_model.encoder"]);
-                auto final_layer_norm = static_cast<NN::LayerNorm*>(m_modules["transformer.text_model.final_layer_norm"]);
 
                 auto x = embeddings->Forward(input_ids, tkn_embeddings);  // [N, n_token, hidden_size]
-                x = encoder->Forward(x, return_pooled ? -1 : clip_skip, true);
-                if (return_pooled || with_final_ln) {
-                    x = final_layer_norm->Forward(x);
-                }
-
-                if (return_pooled) {
-                    auto text_projection = m_params["text_projection"];
-                    ggml_tensor* pooled = ggml_view_1d(m_context->GetRawContext(), x, hidden_size, x->nb[1] * max_token_idx);
-                    if (text_projection != nullptr) {
-                        pooled = ggml_ext_linear(pooled, text_projection, nullptr);
-                    }
-                    else {
-                        spdlog::debug("identity projection");
-                    }
-                    return pooled;  // [hidden_size, 1, 1]
-                }
+                x = encoder->Forward(x, clip_skip, true);
 
                 return x;  // [N, n_token, hidden_size]
             }
-
-            //Graph BuildGraph() {
-            //    ggml_tensor* input_ids = m_hiddens["input_ids"];
-            //    ggml_tensor* output = m_hiddens["output"];
-
-            //    ggml_cgraph* gf = ggml_new_graph(m_context->ctx);
-            //    ggml_build_forward_expand(gf, output);
-
-            //    return Graph(m_context, gf, input_ids, output);
-            //}
 
         protected:
             struct ggml_tensor* ggml_ext_linear(struct ggml_tensor* x, struct ggml_tensor* w, struct ggml_tensor* b, bool force_prec_f32 = false, float scale = 1.f) {
@@ -259,6 +187,128 @@ namespace IceDiffusion {
             }
         };
 
+        class OpenCLIPVitBIGG14TextModel : public CLIPTextModel {
+        private:
+            static constexpr int32_t hidden_size = 1280;
+        public:
+            OpenCLIPVitBIGG14TextModel(NN::Context* ctx, int32_t projection_dim = 1280, bool with_final_ln = true, bool proj_in = false) : CLIPTextModel(ctx, hidden_size, 5120, 20, 32, proj_in), projection_dim{ projection_dim }, with_final_ln{ with_final_ln } {
+                m_modules["ln_final"] = new NN::LayerNorm(m_context, hidden_size);
 
+                // model.positional_embedding
+                // model.ln_final
+                // model.text_projection
+            }
+
+            virtual void CreateParamTesnros() {
+                m_params["text_projection"] = ggml_new_tensor_2d(m_context->GetRawContext(), m_context->GetPreferDType(), projection_dim, hidden_size);
+
+                NN::Module::CreateParamTensors();
+            }
+
+            struct ggml_tensor* Forward(struct ggml_tensor* input_ids, struct ggml_tensor* tkn_embeddings = nullptr, size_t max_token_idx = 0, bool return_pooled = false, int clip_skip = -1) {
+                // input_ids: [N, n_token]
+                // transformer.text_model.embeddings => model
+                auto embeddings = static_cast<CLIPEmbeddings*>(m_modules["transformer.text_model.embeddings"]);
+                auto encoder = static_cast<CLIPEncoder*>(m_modules["transformer.text_model.encoder"]);
+                auto final_layer_norm = static_cast<NN::LayerNorm*>(m_modules["transformer.text_model.final_layer_norm"]);
+
+                auto x = embeddings->Forward(input_ids, tkn_embeddings);  // [N, n_token, hidden_size]
+                x = encoder->Forward(x, return_pooled ? -1 : clip_skip, true);
+                if (return_pooled || with_final_ln) {
+                    x = final_layer_norm->Forward(x);
+                }
+
+                if (return_pooled) {
+                    auto text_projection = m_params["text_projection"];
+                    ggml_tensor* pooled = ggml_view_1d(m_context->GetRawContext(), x, hidden_size, x->nb[1] * max_token_idx);
+                    if (text_projection != nullptr) {
+                        pooled = ggml_ext_linear(pooled, text_projection, nullptr);
+                    }
+                    else {
+                        spdlog::debug("identity projection");
+                    }
+                    return pooled;  // [hidden_size, 1, 1]
+                }
+
+                return x;  // [N, n_token, hidden_size]
+
+            }
+        protected:
+            int32_t projection_dim;
+            bool with_final_ln;
+        };
+
+        class OpenCLIPVitH14TextModel : public CLIPTextModel {
+        public:
+            OpenCLIPVitH14TextModel(NN::Context* ctx, bool proj_in = false): CLIPTextModel(ctx, 1024, 4096, 16, 24, proj_in) {
+
+            }
+        };
+
+        class OpenAICLIPVitL14TextModel : public CLIPTextModel {
+        private:
+            static constexpr int32_t hidden_size = 768;
+        public:
+            OpenAICLIPVitL14TextModel(NN::Context* ctx, bool proj_in = false) : CLIPTextModel(ctx, hidden_size, 3072, 12, 12, proj_in) {
+                m_modules["transformer.text_model.final_layer_norm"] = new NN::LayerNorm(m_context, hidden_size);
+            }
+
+            struct ggml_tensor* Forward(struct ggml_tensor* input_ids) {
+                auto final_layer_norm = static_cast<NN::LayerNorm*>(m_modules["transformer.text_model.final_layer_norm"]);
+
+                ggml_tensor* ret = CLIPTextModel::Forward(input_ids);
+                ret = final_layer_norm->Forward(ret);
+                return ret;
+            }
+        };
+
+
+        class SD1xTextModel : public NN::Module {
+        public:
+            SD1xTextModel(NN::Context* ctx) : NN::Module{ ctx } {
+                m_modules["cond_stage_model"] = new OpenAICLIPVitL14TextModel(ctx);
+            }
+
+            struct ggml_tensor* Forward(struct ggml_tensor* input_ids, struct ggml_tensor* tkn_embeddings = nullptr, size_t max_token_idx = 0, int clip_skip = -1) {
+                auto model = static_cast<OpenAICLIPVitL14TextModel*>(m_modules["cond_stage_model"]);
+                return model->Forward(input_ids, tkn_embeddings, max_token_idx, clip_skip);
+            }
+        };
+
+        class SD2xTextModel : public NN::Module {
+        public:
+            SD2xTextModel(NN::Context* ctx) : NN::Module{ ctx } {
+                m_modules["cond_stage_model"] = new OpenCLIPVitH14TextModel(ctx);
+            }
+
+            struct ggml_tensor* Forward(struct ggml_tensor* input_ids, struct ggml_tensor* tkn_embeddings = nullptr, size_t max_token_idx = 0, int clip_skip = -1) {
+                auto model = static_cast<OpenAICLIPVitL14TextModel*>(m_modules["cond_stage_model"]);
+                return model->Forward(input_ids, tkn_embeddings, max_token_idx, clip_skip);
+            }
+        };
+
+        class SDXLTextModel : public NN::Module {
+        public:
+            SDXLTextModel(NN::Context* ctx) : NN::Module{ ctx } {
+                m_modules["conditioner.embedders.0"] = new OpenAICLIPVitL14TextModel(m_context);
+                m_modules["conditioner.embedders.1"] = new OpenCLIPVitBIGG14TextModel(m_context);
+            }
+
+            struct ggml_tensor* Forward(struct ggml_tensor* input_ids, struct ggml_tensor* tkn_embeddings = nullptr, size_t max_token_idx = 0, int clip_skip = -1) {
+                auto text_encoder = static_cast<OpenAICLIPVitL14TextModel*>(m_modules["conditioner.embedders.0"]);
+                auto text_encoder_2 = static_cast<OpenCLIPVitBIGG14TextModel*>(m_modules["conditioner.embedders.1"]);
+                
+
+            }
+
+            std::string FixNameIssuse(std::string oldName) {
+                std::string prefix = "conditioner.embedders.1.";
+                if (!oldName.compare(0, prefix.length(), prefix)) {
+                    // replace .model.transformer.resblocks. to .transformer.text_model.encoder.layers.
+                    // TODO: embed1 use q,k,v 3 tensors but embed2 use qkv 1tensors
+                }
+                return oldName;
+            }
+        };
 	}
 }
