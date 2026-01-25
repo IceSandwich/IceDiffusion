@@ -143,12 +143,14 @@ namespace IceDiffusion {
                 m_modules["transformer.text_model.encoder"] = new CLIPEncoder(m_context, n_layer, hidden_size, n_head, intermediate_size, proj_in);
             }
 
-            struct ggml_tensor* Forward(struct ggml_tensor* input_ids, struct ggml_tensor* tkn_embeddings = nullptr, int clip_skip = -1) {
+            struct ggml_tensor* Forward(struct ggml_tensor* input_ids, struct ggml_tensor* input_weights, int clip_skip = -1) {
                 // input_ids: [N, n_token]
                 auto embeddings = static_cast<CLIPEmbeddings*>(m_modules["transformer.text_model.embeddings"]);
                 auto encoder = static_cast<CLIPEncoder*>(m_modules["transformer.text_model.encoder"]);
 
-                auto x = embeddings->Forward(input_ids, tkn_embeddings);  // [N, n_token, hidden_size]
+                auto x = embeddings->Forward(input_ids, nullptr);  // [N, n_token, hidden_size]
+                auto batch = x->ne[0], n_token = x->ne[1];
+                auto weights = ggml_repeat_4d(m_context->GetRawContext(), input_weights, batch, n_token, 1, 1);
                 x = encoder->Forward(x, clip_skip, true);
 
                 return x;  // [N, n_token, hidden_size]
@@ -188,22 +190,18 @@ namespace IceDiffusion {
         };
 
         class OpenCLIPVitBIGG14TextModel : public CLIPTextModel {
-        private:
+        public:
             static constexpr int32_t hidden_size = 1280;
         public:
-            OpenCLIPVitBIGG14TextModel(NN::Context* ctx, int32_t projection_dim = 1280, bool with_final_ln = true, bool proj_in = false) : CLIPTextModel(ctx, hidden_size, 5120, 20, 32, proj_in), projection_dim{ projection_dim }, with_final_ln{ with_final_ln } {
-                m_modules["ln_final"] = new NN::LayerNorm(m_context, hidden_size);
+            OpenCLIPVitBIGG14TextModel(NN::Context* ctx, int32_t projection_dim = 1280, bool proj_in = false) : CLIPTextModel(ctx, hidden_size, 5120, 20, 32, proj_in), projection_dim{ projection_dim }, with_final_ln{ with_final_ln } {
+                //m_modules["ln_final"] = new NN::LayerNorm(m_context, hidden_size);
 
                 // model.positional_embedding
                 // model.ln_final
                 // model.text_projection
             }
 
-            virtual void CreateParamTesnros() {
-                m_params["text_projection"] = ggml_new_tensor_2d(m_context->GetRawContext(), m_context->GetPreferDType(), projection_dim, hidden_size);
-
-                NN::Module::CreateParamTensors();
-            }
+            /*
 
             struct ggml_tensor* Forward(struct ggml_tensor* input_ids, struct ggml_tensor* tkn_embeddings = nullptr, size_t max_token_idx = 0, bool return_pooled = false, int clip_skip = -1) {
                 // input_ids: [N, n_token]
@@ -233,6 +231,7 @@ namespace IceDiffusion {
                 return x;  // [N, n_token, hidden_size]
 
             }
+            */
         protected:
             int32_t projection_dim;
             bool with_final_ln;
@@ -287,11 +286,40 @@ namespace IceDiffusion {
             }
         };
 
+        class SDXLGTextModel : public OpenCLIPVitBIGG14TextModel {
+        public:
+            SDXLGTextModel(NN::Context* ctx, int32_t projection_dim = 1280) : OpenCLIPVitBIGG14TextModel(ctx, projection_dim) {
+                m_modules["ln_final"] = new NN::LayerNorm(m_context, hidden_size);
+            }
+
+            virtual void CreateParamTesnros() {
+                m_params["text_projection"] = ggml_new_tensor_2d(m_context->GetRawContext(), m_context->GetPreferDType(), projection_dim, hidden_size);
+
+                NN::Module::CreateParamTensors();
+            }
+
+            std::tuple<struct ggml_tensor*, struct ggml_tensor*> Forward(struct ggml_tensor* input_ids, ggml_tensor* input_weights, int clip_skip = -1) {
+                ggml_tensor* model_result = OpenCLIPVitBIGG14TextModel::Forward(input_ids, input_weights, clip_skip); // [N, n_token, hidden_size]
+
+
+            }
+        };
+
         class SDXLTextModel : public NN::Module {
         public:
             SDXLTextModel(NN::Context* ctx) : NN::Module{ ctx } {
                 m_modules["conditioner.embedders.0"] = new OpenAICLIPVitL14TextModel(m_context);
-                m_modules["conditioner.embedders.1"] = new OpenCLIPVitBIGG14TextModel(m_context);
+                auto text_encoder_2 = new OpenCLIPVitBIGG14TextModel(m_context);
+                m_modules["conditioner.embedders.1"] = text_encoder_2;
+
+                // extra modules for text_encoder 2
+                m_modules["conditioner.embedders.1.ln_final"] = new NN::LayerNorm(m_context, text_encoder_2->hidden_size);
+            }
+
+            virtual void CreateParamTesnros() {
+                m_params["conditioner.embedders.1.text_projection"] = ggml_new_tensor_2d(m_context->GetRawContext(), m_context->GetPreferDType(), projection_dim, hidden_size);
+
+                NN::Module::CreateParamTensors();
             }
 
             struct ggml_tensor* Forward(struct ggml_tensor* input_ids, struct ggml_tensor* tkn_embeddings = nullptr, size_t max_token_idx = 0, int clip_skip = -1) {
